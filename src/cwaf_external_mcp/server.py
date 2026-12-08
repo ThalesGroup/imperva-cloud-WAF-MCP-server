@@ -75,6 +75,7 @@ async def get_rules_of_account_tool(
     names: Optional[Union[List[str], str]] = None,
     page_num: Optional[Union[int, str]] = None,
     page_size: Optional[Union[int, str]] = None,
+    fields: Optional[Union[List[str], str]] = None,
 ) -> CWAFResponse | CWAFErrorResponse:
     """
     Fetches the custom rules details associated with the sites under the given account.
@@ -94,11 +95,16 @@ async def get_rules_of_account_tool(
         categories (list of strings): list of rules categories, only rules with those types will retrieve, if it exists. possible values are "WafOverride","WafOverride","RewriteResponse","SimplifiedRedirect","Security","Rates","Rewrite","Redirect". (Optional)
         page_num (int) Optional: The page number to fetch. Defaults to 0.
         page_size (int) Optional: The number of items per page. Defaults to 100
+        fields (list of strings or comma-separated string) Optional: return only these keys of each rule (rule_id is always included).
+                Valid names are the rule keys listed under Rule below (use "to"/"from" for redirect rules). An unknown name returns a 400 error.
+                Overview example: ["name","site_id","action","enabled","filter"]. Omit to get every field.
+        For large accounts, use fields and/or a smaller page_size to keep the response small.
 
     Returns:
         On success: CWAFResponse: an object with the following properties:
             data: a list of Rules objects, if there are no rules associated with the site, an empty list will be returned:
-                  For each rule type, a different set of properties is available:
+                  For each rule type, a different set of properties is available; fields that don't apply to a rule's type
+                  (or have no value) are omitted from the output:
                 Rule:{
                     rule_id: int --> The unique identifier for the rule.
                     site_id: int --> The unique identifier for the site that this rule assigned to.
@@ -112,8 +118,8 @@ async def get_rules_of_account_tool(
                     overrideWafAction: str --> The action to take when overriding the WAF rule. (only exists on OverrideWafRule)
                     rate_interval: int --> The time interval for rate limiting in seconds. (only exists on RatesRule)
                     rate_context:str --> The context for the rate limiting rule. (only exists on RatesRule)
-                    to_url: str --> The URL to redirect to. (only exists on RedirectRule)
-                    from_url: str --> The URL to redirect from. (only exists on RedirectRule)
+                    to: str --> The URL to redirect to. (only exists on RedirectRule)
+                    from: str --> The URL to redirect from. (only exists on RedirectRule)
                     response_code: int --> The HTTP response code to return for the redirect. (only exists on RedirectRule)
                     port_forwarding_value: str --> The port forwarding value for the rule. (only exists on RewritePortRule)
                     port_forwarding_context: str --> The context for the port forwarding rule. (only exists on RewritePortRule)
@@ -158,6 +164,7 @@ async def get_rules_of_account_tool(
         names=names,
         page_num=page_num,
         page_size=page_size,
+        fields=fields,
         context=context,
     )
 
