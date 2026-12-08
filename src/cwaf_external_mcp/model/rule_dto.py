@@ -15,10 +15,33 @@
 """Rule DTO Model."""
 
 from typing import Optional
-from pydantic import BaseModel, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+)
 
 
-class SecurityRuleBlockDurationDetails(BaseModel):
+class _DropNoneModel(BaseModel):
+    """Base model whose serialized output leaves out fields whose value is None.
+
+    REQ-1 / DEC-1: a model-level wrap serializer, so both FastMCP outputs
+    (to_json text content and to_jsonable_python structured_content) are compact.
+    REQ-2: only None is dropped; False, 0 and "" are kept.
+    """
+
+    @model_serializer(mode="wrap")
+    def _drop_none(self, handler: SerializerFunctionWrapHandler):
+        """Serialize normally, then remove top-level keys whose value is None."""
+        data = handler(self)
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if v is not None}
+        return data
+
+
+class SecurityRuleBlockDurationDetails(_DropNoneModel):
     """Data Transfer Object for Security Rule Block Duration Details."""
 
     blockRandomizedDurationMaxValue: Optional[int] = None
@@ -27,8 +50,11 @@ class SecurityRuleBlockDurationDetails(BaseModel):
     blockDurationPeriodType: Optional[str] = None
 
 
-class Rule(BaseModel):
+class Rule(_DropNoneModel):
     """Data Transfer Object for Rule."""
+
+    # REQ-14: accept to_url/from_url by Python name as well as by alias to/from
+    model_config = ConfigDict(populate_by_name=True)
 
     rule_id: int
     site_id: int

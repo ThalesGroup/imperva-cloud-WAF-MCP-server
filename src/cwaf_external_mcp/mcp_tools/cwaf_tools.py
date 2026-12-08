@@ -21,6 +21,7 @@ from typing import Callable, Optional, List, Union
 
 from dotenv import load_dotenv
 from fastmcp import Context
+from pydantic import ValidationError
 
 from cwaf_external_mcp.context.context_manager import context_manager
 from cwaf_external_mcp.httpclient.aiohttp_client import get_async_client
@@ -28,7 +29,7 @@ from cwaf_external_mcp.model.api_error import ApiError
 from cwaf_external_mcp.model.cwaf_error_response import CWAFErrorResponse
 from cwaf_external_mcp.model.cwaf_response import CWAFResponse, Meta
 from cwaf_external_mcp.model.policy_dto import Policy, PolicySettings, PolicyConfig
-from cwaf_external_mcp.model.rule_dto import Rule
+from cwaf_external_mcp.model.rule_dto import Rule, SecurityRuleBlockDurationDetails
 from cwaf_external_mcp.model.site import Site
 from cwaf_external_mcp.model.site_domain import SiteDomain
 from cwaf_external_mcp.utilities.logging import get_logger
@@ -51,6 +52,25 @@ BASE_POLICIES_URL = os.environ.get(
 BASE_RULES_URL = os.environ.get("BASE_RULES_URL", "https://my.imperva.com/api/prov")
 
 
+def _rule_output_keys() -> list[str]:
+    """Serialized Rule keys (alias if set, otherwise field name), from the model (REQ-4, DEC-6)."""
+    return [f.alias or name for name, f in Rule.model_fields.items()]
+
+
+def _project_rules(res: CWAFResponse, fields: list[str]) -> None:
+    """Project each Rule in res.data to the requested keys plus rule_id, in place.
+
+    REQ-6 / DEC-3: only the requested keys plus rule_id; None values are left out.
+    REQ-10: items become plain dicts and res.data is mutated in place so pydantic
+    never re-validates them into Rule (which would add defaults like enabled=True).
+    """
+    keep = {"rule_id", *fields}
+    for i, item in enumerate(res.data):
+        if isinstance(item, Rule):
+            dumped = item.model_dump(by_alias=True, exclude_none=True)
+            res.data[i] = {k: v for k, v in dumped.items() if k in keep}
+
+
 async def get_rules_api(
     account_id: Optional[Union[int, str]],
     context: Optional[Context] = None,
@@ -61,6 +81,7 @@ async def get_rules_api(
     categories: Optional[Union[List[str], str]] = None,
     page_num: Union[int, str] = 0,
     page_size: Union[int, str] = None,
+    fields: Optional[Union[List[str], str]] = None,
 ) -> CWAFResponse | CWAFErrorResponse:
     """
     get site domains api
@@ -73,6 +94,7 @@ async def get_rules_api(
     :param names: list of rules names.
     :param page_num: The page number to fetch.
     :param page_size: The number of items per page.
+    :param fields: rule keys to return (list or comma-separated); rule_id is always included.
     """
     logger.info(
         "Fetching rules for account %s, with filters site_ids: %s, subaccount_ids: %s, policies_ids: %s, names: %s, policy_types: %s",
@@ -95,6 +117,7 @@ async def get_rules_api(
         categories_n = _coerce_list(categories, str)
         page_num_n = _to_int(page_num)
         page_size_n = _to_int(page_size)
+        fields_n = _coerce_list(fields, str)  # REQ-3
     except Exception as e:
         logger.error("Error parsing parameters for get_rules_api: %s", e, exc_info=True)
         return CWAFErrorResponse(
@@ -106,6 +129,24 @@ async def get_rules_api(
                 )
             ]
         )
+
+    # REQ-5 / DEC-2: reject unknown field names before any HTTP call
+    if fields_n:
+        valid_keys = _rule_output_keys()
+        unknown = [f for f in fields_n if f not in valid_keys]
+        if unknown:
+            return CWAFErrorResponse(
+                errors=[
+                    ApiError(
+                        code=400,
+                        message="Bad Request",
+                        detail=(
+                            f"Unknown fields: {', '.join(unknown)}. "
+                            f"Valid fields: {', '.join(valid_keys)}"
+                        ),
+                    )
+                ]
+            )
 
     params = {}
     if account_id_n:
@@ -131,6 +172,9 @@ async def get_rules_api(
     res, _ = await invoke_request_with_pagination_handling(
         url, params, get_rules_from_response, context
     )
+    # REQ-7: no fields -> unchanged; REQ-8: error responses pass through unchanged
+    if fields_n and isinstance(res, CWAFResponse):
+        _project_rules(res, fields_n)
     return res
 
 
@@ -519,7 +563,36 @@ def get_rules_from_response(r: dict) -> Rule:
         ),
         add_missing=r["rule"]["addMissing"] if "addMissing" in r["rule"] else None,
         rewrite_name=r["rule"]["rewriteName"] if "rewriteName" in r["rule"] else None,
+        # REQ-12 / REQ-13 / DEC-5: missing or wrongly typed keys leave the field None
+        sendNotifications=_value_if_type(r["rule"].get("sendNotifications"), bool),
+        blockDurationDetails=_block_duration_details_or_none(
+            r["rule"].get("blockDurationDetails")
+        ),
+        error_response_data=_value_if_type(r["rule"].get("errorResponseData"), str),
+        error_response_format=_value_if_type(r["rule"].get("errorResponseFormat"), str),
     )
+
+
+def _value_if_type(value, expected_type: type):
+    """Return value if it is of expected_type, else None (REQ-13)."""
+    return value if isinstance(value, expected_type) else None
+
+
+def _block_duration_details_or_none(
+    value,
+) -> Optional[SecurityRuleBlockDurationDetails]:
+    """Return value as SecurityRuleBlockDurationDetails, or None if invalid or empty.
+
+    Empty means no known sub-field has a value, e.g. {} or only unknown keys
+    (REQ-13, F6).
+    """
+    if not isinstance(value, dict):
+        return None
+    try:
+        details = SecurityRuleBlockDurationDetails.model_validate(value)
+    except ValidationError:
+        return None
+    return details if details.model_dump(exclude_none=True) else None
 
 
 def get_site_domain_from_response(r: dict) -> SiteDomain:

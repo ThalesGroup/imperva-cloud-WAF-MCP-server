@@ -1,6 +1,6 @@
 [project]
 name = "cwaf-external-mcp"
-version = "1.0.25"
+version = "1.0.26"
 description = "Add your description here"
 readme = "README.md"
 authors = [
