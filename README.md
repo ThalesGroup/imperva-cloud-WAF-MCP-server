@@ -46,7 +46,7 @@ The server provides four powerful tools for Cloud WAF management:
 • <code>account_id</code>: Sub-account identifier<br>
 • <code>names</code>: Filter by site names<br>
 • <code>site_ids</code>: Filter by site IDs<br>
-• <code>sub_account_ids</code>: Filter by sub-account IDs<br>
+• <code>sub_account_ids</code>: Adds these sub-accounts' sites to your own account's sites (to list only one sub-account's sites, set <code>account_id</code> to it; may be ignored if the API key cannot manage sub-accounts)<br>
 • <code>page_num</code>: Page number<br>
 • <code>page_size</code>: Items per page
 </td>
@@ -88,6 +88,7 @@ The server provides four powerful tools for Cloud WAF management:
 • <code>sub_accounts_ids</code>: Filter by sub-account IDs<br>
 • <code>names</code>: Filter by rule names<br>
 • <code>categories</code>: Filter by category ("Redirect")<br>
+• <code>fields</code>: Rule keys to return (e.g. ["name", "action"]); <code>rule_id</code> is always included, unknown names return 400<br>
 • <code>page_num</code>: Page number<br>
 • <code>page_size</code>: Items per page
 </td>
