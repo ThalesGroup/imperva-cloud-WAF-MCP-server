@@ -154,6 +154,8 @@ async def get_rules_of_account_tool(
                 detail: Optional[str] = None --> A detailed description of the error, if available.
                 source: Optional[str] = None --> The source of the error, if applicable.
             }
+            Note: detail may contain the start of Imperva's response (up to 500 characters) or the exception type and message;
+            status may be 200 when Imperva answered an error with HTTP 200 or with a body that was not valid JSON (treat any ApiError as a failure).
     """
     return await get_rules_api(
         account_id=account_id,
@@ -285,6 +287,8 @@ async def get_polices_of_account_by_filter_tool(
                 detail: Optional[str] = None --> A detailed description of the error, if available.
                 source: Optional[str] = None --> The source of the error, if applicable.
             }
+            Note: detail may contain the start of Imperva's response (up to 500 characters) or the exception type and message;
+            status may be 200 when Imperva answered an error with HTTP 200 or with a body that was not valid JSON (treat any ApiError as a failure).
     """
     return await get_polices_of_account_by_filter_api(
         account_id=account_id,
@@ -358,6 +362,8 @@ async def get_domains_by_filters_tool(
                 detail: str --> A detailed description of the error, if available.
                 source: str --> The source of the error, if applicable.
             }
+            Note: detail may contain the start of Imperva's response (up to 500 characters) or the exception type and message;
+            status may be 200 when Imperva answered an error with HTTP 200 or with a body that was not valid JSON (treat any ApiError as a failure).
     """
     return await get_site_domains_api(
         account_id=account_id,
@@ -391,7 +397,9 @@ async def get_sites_details_of_a_given_account_tool(
         account_id (int): Unique identifier of the sub-account, if the account in context is the main account associated to the used API_ID this field MUST be empty (Optional)
         names (list of strings): list of sites names, only sites with those names will retrieve, if exists. (Optional)
         site_ids (list of numbers): list of external sites IDs, only sites with those IDs will retrieve, if exists (Optional)
-        sub_account_ids (list of numbers): list of subaccount IDs, only sites under the matching subaccounts will retrieve, if exists. (Optional)
+        sub_account_ids (list of numbers): list of sub-account IDs. Adds the sites of these sub-accounts to the sites of the caller's own account
+            (it is not an "only these sub-accounts" filter). To list only one sub-account's sites, set account_id to that sub-account instead.
+            Imperva may ignore sub_account_ids when the API key lacks permission to manage sub-accounts. (Optional)
         page_num (int) Optional: The page number to fetch. Defaults to 0.
         page_size (int) Optional: The number of items per page. Defaults to 10, valid values are 10,25,50,100.
 
@@ -432,6 +440,8 @@ async def get_sites_details_of_a_given_account_tool(
                 detail: Optional[str] = None --> A detailed description of the error, if available.
                 source: Optional[str] = None --> The source of the error, if applicable.
             }
+            Note: detail may contain the start of Imperva's response (up to 500 characters) or the exception type and message;
+            status may be 200 when Imperva answered an error with HTTP 200 or with a body that was not valid JSON (treat any ApiError as a failure).
     """
     return await get_account_sites(
         account_id=account_id,

@@ -424,7 +424,23 @@ async def invoke_request_with_pagination_handling(
         full_data = []
         response = await get_async_client().get(url, headers=HEADERS, params=params)
         logger.info(f"response: {response}")
-        data = await response.json(content_type=None)
+        # REQ-2: read the body as text first so a non-JSON body can be reported
+        body_text = await response.text()
+        try:
+            data = json.loads(body_text)
+        except ValueError:
+            logger.warning(
+                "Non-JSON response from %s (status %s)", url, response.status
+            )
+            if not body_text.strip():
+                detail = "Empty response body"
+                error_text = detail
+            else:
+                detail = "Response was not JSON: " + _body_excerpt(body_text)
+                error_text = _body_excerpt(body_text)
+            if context and response.status != 200:
+                await context.error(error_text)
+            return _upstream_error(response.status, detail), False
         raw_size = len(json.dumps(data))
         logger.info("response from %s, with params %s: %d bytes", url, params, raw_size)
         if raw_size > _MCP_RESPONSE_SIZE_LIMIT:
@@ -456,38 +472,18 @@ async def invoke_request_with_pagination_handling(
         if response.status != 200:
             if context:
                 await context.error(data)
-            response = (
-                data["errors"]
-                if "errors" in data
-                else (
-                    data["body"]["errors"]
-                    if "body" in data and "errors" in data["body"]
-                    else [
-                        CWAFErrorResponse(
-                            errors=[
-                                ApiError(
-                                    status=500,
-                                    title="internal error",
-                                    detail="",
-                                )
-                            ]
-                        )
-                    ]
-                )
-            )
-
-            return (
-                CWAFErrorResponse(
-                    errors=[get_api_error_from_response(r) for r in response]
-                ),
-                False,
-            )
+            # REQ-1 / REQ-4: mapped errors array, else real status and body start
+            return _upstream_error_response(response.status, data, body_text), False
+        if not (isinstance(data, dict) and isinstance(data.get("data"), list)):
+            # REQ-8, DEC-5: a 200 without a `data` list is an upstream error
+            return _upstream_error_response(200, data, body_text), False
         response = data["data"]
         pagination_data = get_pagination_data(data["meta"])
         links = data["links"] if "links" in data else {}
         full_data += [mapper_func(r) for r in response]
         return CWAFResponse(data=full_data, meta=pagination_data, links=links), True
-    except Exception:
+    except Exception as e:
+        # REQ-3: full trace stays in the log; tool output names type and message only
         logger.exception("Error invoking %s with params %s", url, params)
         return (
             CWAFErrorResponse(
@@ -495,12 +491,78 @@ async def invoke_request_with_pagination_handling(
                     ApiError(
                         status=500,
                         title="internal error",
-                        detail="",
+                        detail=f"{type(e).__name__}: {e}"[:_UPSTREAM_DETAIL_MAX_CHARS],
                     )
                 ]
             ),
             False,
         )
+
+
+_UPSTREAM_DETAIL_MAX_CHARS = 500  # DEC-1
+
+
+def _body_excerpt(body_text: str) -> str:
+    """Return the start of an upstream body, capped at 500 characters (DEC-1)."""
+    return (body_text or "")[:_UPSTREAM_DETAIL_MAX_CHARS]
+
+
+def _upstream_error(status: int, detail: str) -> CWAFErrorResponse:
+    """Build the single 'Upstream error' response (REQ-1, REQ-2)."""
+    return CWAFErrorResponse(
+        errors=[
+            ApiError(
+                status=status,
+                title="Upstream error",
+                detail=detail[:_UPSTREAM_DETAIL_MAX_CHARS],
+            )
+        ]
+    )
+
+
+def _extract_upstream_errors(data) -> Optional[list]:
+    """Return the upstream `errors` (or `body.errors`) list, or None if absent (REQ-4).
+
+    An empty list counts as absent, so no error response has zero errors (REQ-9, DEC-6).
+    """
+    if not isinstance(data, dict):
+        return None
+    if isinstance(data.get("errors"), list):
+        return data["errors"] or None
+    body = data.get("body")
+    if isinstance(body, dict) and isinstance(body.get("errors"), list):
+        return body["errors"] or None
+    return None
+
+
+def _upstream_error_response(status: int, data, body_text: str) -> CWAFErrorResponse:
+    """Build the error for a non-200 response or a 200 without a `data` list.
+
+    `errors` array -> each error mapped (REQ-4, REQ-8); 200 with a non-zero MY `res`
+    -> one error with code=res (REQ-8); otherwise the real status and body start (REQ-1).
+    """
+    errors = _extract_upstream_errors(data)
+    if errors is not None:
+        return CWAFErrorResponse(
+            errors=[get_api_error_from_response(r) for r in errors]
+        )
+    if status == 200 and isinstance(data, dict) and data.get("res"):
+        detail = str(data.get("res_message") or "")
+        debug_info = data.get("debug_info")
+        reason = debug_info.get("reason") if isinstance(debug_info, dict) else None
+        if reason:
+            detail = f"{detail}: {reason}" if detail else str(reason)
+        return CWAFErrorResponse(
+            errors=[
+                ApiError(
+                    status=200,
+                    title="Upstream error",
+                    code=data["res"],
+                    detail=detail[:_UPSTREAM_DETAIL_MAX_CHARS],
+                )
+            ]
+        )
+    return _upstream_error(status, _body_excerpt(body_text))
 
 
 def get_pagination_data(pagination_data):
