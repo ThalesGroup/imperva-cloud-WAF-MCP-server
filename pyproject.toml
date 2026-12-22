@@ -89,5 +89,5 @@ omit = [
     ]
 
 [tool.uv]
-constraint-dependencies = ["multidict>=6.9.1"]
+constraint-dependencies = ["multidict>=6.9.1", "docutils>=0.23.1"]
 
